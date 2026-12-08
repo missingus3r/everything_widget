@@ -15,6 +15,7 @@ const { fetchMarkets } = require('./markets');
 const { runSpeedtest } = require('./speedtest');
 const speedtestHistory = require('./speedtestHistory');
 const { readLocalUsage } = require('./localUsage');
+const { saveClaudeUsage } = require('./claudeUsageFile');
 const finances = require('./finances');
 const { checkYify, fetchYifyMovies, fetchYifyDetails, fetchYifySuggestions, fetchYifyByImdb } = require('./yify');
 const { checkLime, fetchLimeMovies, fetchLimeTvShows, fetchLimeGameGroups, searchLime } = require('./limetorrents');
@@ -256,6 +257,7 @@ async function fetchAIUsage() {
     runFetcher('agyFetcher.js'),
     runFetcher('elevenLabsFetcher.js'),
   ]);
+  saveClaudeUsage(claude);
   return { claude, codex, agy, eleven, available: true };
 }
 
