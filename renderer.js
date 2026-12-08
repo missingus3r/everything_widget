@@ -7102,6 +7102,7 @@ async function loadSettings() {
     catch { alwaysOnTopCheckbox.checked = false; }
   }
   loadMongoStatus();
+  loadMongoUri();
   loadApiStatuses();
   loadArchiveStatus();
 }
@@ -7295,6 +7296,104 @@ async function loadMongoStatus() {
   } catch {
     setMongoStatus('disconnected', 'Sin conexión (modo local)');
   }
+}
+
+// URI de Mongo: probarla y cambiarla sin reiniciar. En el campo la contraseña
+// va tapada (mismo largo, con •) salvo que se toque "Ver". El valor real vive
+// en mongoUriReal; lo que se ve en el input es solo la versión tapada.
+const mongoUriInput = $('mongo-uri-input');
+const mongoUriShowBtn = $('btn-mongo-uri-show');
+const mongoTestBtn = $('btn-mongo-test');
+const mongoSaveBtn = $('btn-mongo-save');
+const mongoUriResult = $('mongo-uri-result');
+let mongoUriReal = '';
+let mongoUriShown = false;
+let mongoUriSource = 'config';
+
+// [inicio, fin) de la contraseña dentro de la URI, o null si no tiene.
+function mongoPassSpan(u) {
+  const scheme = u.indexOf('://');
+  if (scheme < 0) return null;
+  const colon = u.indexOf(':', scheme + 3);
+  const at = u.lastIndexOf('@');
+  return colon >= 0 && colon < at ? [colon + 1, at] : null;
+}
+const maskMongoUri = (u) => {
+  const span = mongoPassSpan(u);
+  return span ? u.slice(0, span[0]) + '•'.repeat(span[1] - span[0]) + u.slice(span[1]) : u;
+};
+
+function renderMongoUri() {
+  if (!mongoUriInput) return;
+  mongoUriInput.value = mongoUriShown ? mongoUriReal : maskMongoUri(mongoUriReal);
+  mongoUriShowBtn.textContent = mongoUriShown ? 'Ocultar' : 'Ver';
+}
+
+function setMongoUriResult(kind, text) {
+  if (!mongoUriResult) return;
+  mongoUriResult.textContent = text;
+  mongoUriResult.className = 'setting-status' + (kind ? ` ${kind}` : '');
+}
+
+async function loadMongoUri() {
+  if (!mongoUriInput) return;
+  // No pisar lo que se está escribiendo si Settings se reabre a mitad.
+  if (document.activeElement === mongoUriInput) return;
+  try {
+    const r = await window.api.finances.mongoUri();
+    mongoUriReal = (r && r.uri) || '';
+    mongoUriSource = (r && r.source) || 'config';
+  } catch { mongoUriReal = ''; }
+  mongoUriShown = false;
+  renderMongoUri();
+  if (mongoSaveBtn) mongoSaveBtn.disabled = mongoUriSource === 'env';
+  if (mongoUriSource === 'env') setMongoUriResult('warn', 'La URI sale de la variable FINANCES_MONGO_URI: para cambiarla, cambiá esa variable.');
+}
+
+if (mongoUriInput) {
+  // Con la contraseña tapada, al entrar al campo se selecciona todo: pegar
+  // una URI nueva la reemplaza entera.
+  mongoUriInput.addEventListener('focus', () => { if (!mongoUriShown) mongoUriInput.select(); });
+  mongoUriInput.addEventListener('input', () => {
+    setMongoUriResult('', '');
+    const v = mongoUriInput.value;
+    if (mongoUriShown || !v.includes('•')) { mongoUriReal = v; return; }
+    // Se editó fuera de la contraseña: se vuelve a poner la real en lugar de
+    // los puntos. Si se tocaron los puntos, se muestra para editarla a la vista.
+    const span = mongoPassSpan(mongoUriReal);
+    const runs = v.match(/•+/g) || [];
+    if (span && runs.length === 1 && runs[0].length === span[1] - span[0]) {
+      const pos = mongoUriInput.selectionStart;
+      mongoUriReal = v.replace(/•+/, mongoUriReal.slice(span[0], span[1]));
+      mongoUriInput.setSelectionRange(pos, pos);
+    } else {
+      mongoUriShown = true;
+      renderMongoUri();
+      setMongoUriResult('warn', 'Para cambiar la contraseña, editala a la vista.');
+    }
+  });
+  mongoUriShowBtn.addEventListener('click', () => { mongoUriShown = !mongoUriShown; renderMongoUri(); });
+
+  const runMongoUri = async (save) => {
+    const uri = mongoUriReal.trim();
+    if (!uri) { setMongoUriResult('error', 'Escribí una URI primero.'); return; }
+    mongoTestBtn.disabled = true;
+    mongoSaveBtn.disabled = true;
+    setMongoUriResult('', save ? 'Probando y guardando…' : 'Probando…');
+    let r = null;
+    try { r = await (save ? window.api.finances.saveMongoUri(uri) : window.api.finances.testMongoUri(uri)); }
+    catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    mongoTestBtn.disabled = false;
+    mongoSaveBtn.disabled = mongoUriSource === 'env';
+    if (r && r.ok) {
+      setMongoUriResult('success', `${save ? 'Guardada y conectada' : 'Conecta bien'} · ${r.ms} ms`);
+      if (save) { mongoUriReal = uri; mongoUriShown = false; renderMongoUri(); loadMongoStatus(); }
+    } else {
+      setMongoUriResult('error', `No conecta: ${(r && r.error) || 'error desconocido'}${save ? ' (no se guardó)' : ''}`);
+    }
+  };
+  mongoTestBtn.addEventListener('click', () => runMongoUri(false));
+  mongoSaveBtn.addEventListener('click', () => runMongoUri(true));
 }
 
 // Aviso de main al terminar cada sync automático: refresca Finanzas con lo

@@ -1130,6 +1130,17 @@ body.bar-anim .ai-forecast-row.risk .ai-forecast-projected { animation: bar-risk
 .db-sync-btn:hover { background: rgba(var(--accent-rgb),0.3); border-color: rgba(var(--accent-rgb),0.6); }
 .db-sync-btn:disabled { opacity: 0.5; cursor: default; }
 
+/* Settings → Bases de datos: editar la URI de Mongo. */
+.mongo-uri { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.mongo-uri code { font-size: 0.95em; color: var(--text-muted); }
+.mongo-uri-input {
+  flex: 1 1 auto; min-width: 0;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: calc(12.5px * var(--fs));
+}
+.mongo-uri-actions { align-items: flex-start; }
+.mongo-uri-btns { display: inline-flex; gap: 8px; flex: 0 0 auto; }
+
 /* ── Dashboard layout (wide) ────────────────────────────────── */
 /* Weather / System / Network side by side. */
 .dash-row {

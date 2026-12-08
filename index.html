@@ -804,6 +804,21 @@
               <span id="mongo-status-text">Verificando…</span>
             </span>
           </div>
+          <div class="mongo-uri" id="mongo-uri-block">
+            <label class="setting-desc" for="mongo-uri-input">URI de MongoDB (<code>financesMongoUri</code> en config.json)</label>
+            <div class="db-row">
+              <input id="mongo-uri-input" class="key-input mongo-uri-input" type="text" spellcheck="false" autocomplete="off"
+                     placeholder="mongodb+srv://usuario:contraseña@cluster.xxxxx.mongodb.net/">
+              <button class="db-sync-btn" id="btn-mongo-uri-show" type="button" title="Mostrar u ocultar la contraseña">Ver</button>
+            </div>
+            <div class="db-row mongo-uri-actions">
+              <span class="setting-status" id="mongo-uri-result"></span>
+              <span class="mongo-uri-btns">
+                <button class="db-sync-btn" id="btn-mongo-test" type="button">Probar conexión</button>
+                <button class="db-sync-btn" id="btn-mongo-save" type="button">Guardar y conectar</button>
+              </span>
+            </div>
+          </div>
           <div class="setting-status" id="mongo-space"></div>
           <div class="setting-status" id="sync-status"></div>
           <div class="setting-status" id="archive-status"></div>

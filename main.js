@@ -8,7 +8,8 @@ const { spawn } = require('child_process');
 // toggles) sigue en %APPDATA%\Nexus para no perderlo con el cambio de nombre.
 app.setPath('userData', path.join(app.getPath('appData'), 'Nexus'));
 
-const { loadConfig, saveConfig, findApiKey } = require('./config');
+const { loadConfig, saveConfig, setConfigString, findApiKey } = require('./config');
+const mongoDb = require('./finances/mongo');
 const systemStats = require('./systemStats');
 const { fetchWeather } = require('./weather');
 const { fetchMarkets } = require('./markets');
@@ -955,6 +956,26 @@ ipcMain.handle('finances:save-description', (_e, { accountId, text }) =>
 ipcMain.handle('finances:set-hidden', (_e, hidden) => finances.setHidden(hidden));
 ipcMain.handle('finances:record-fx', (_e, { ym, rate }) => finances.recordFx(ym, rate));
 ipcMain.handle('finances:mongo-status', () => finances.getMongoStatus());
+// Settings → Bases de datos: ver, probar y cambiar la URI de Mongo sin
+// reiniciar el widget. La URI viaja solo entre main y la ventana propia; en la
+// pantalla la contraseña va tapada y nunca se loguea.
+ipcMain.handle('mongo:get-uri', () => ({ uri: mongoDb.getUri(), source: mongoDb.uriSource() }));
+ipcMain.handle('mongo:test-uri', (_e, uri) => mongoDb.probe(uri));
+ipcMain.handle('mongo:save-uri', async (_e, uri) => {
+  if (mongoDb.uriSource() === 'env') {
+    return { ok: false, error: 'La URI sale de la variable FINANCES_MONGO_URI: cambiala ahí (config.json no manda).' };
+  }
+  const u = String(uri || '').trim();
+  // Se guarda solo si conecta: una URI mala no deja al widget sin base.
+  const r = await mongoDb.probe(u);
+  if (!r.ok) return r;
+  try { setConfigString('financesMongoUri', u); }
+  catch (e) { return { ok: false, error: `no se pudo guardar config.json: ${e.message}` }; }
+  await mongoDb.reconnect();
+  console.log('[mongo] URI cambiada desde Settings; reconectado');
+  syncDatabases().catch(() => {});
+  return r;
+});
 // Sincronización automática de las bases (Finanzas + favoritos + archivo de
 // LimeTorrents, YIFY, EZTV y CheapShark, misma Mongo): corre al arranque y
 // cada SYNC_INTERVAL_MS.

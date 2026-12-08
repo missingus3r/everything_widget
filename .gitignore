@@ -3,6 +3,8 @@ node_modules/
 
 # Secrets — NEVER commit
 config.json
+config.json.bak
+config.json.tmp
 .creds
 
 # Finances data

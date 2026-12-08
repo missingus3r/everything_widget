@@ -72,6 +72,36 @@ function saveConfig(patch) {
   return next;
 }
 
+// Cambia UNA clave de texto de config.json sin reescribir el resto del archivo
+// (orden, formato y claves que este código no conoce quedan como estaban). La
+// primera vez deja una copia en config.json.bak. Escribe a un temporal y lo
+// renombra, así nunca queda un config.json a medias.
+function setConfigString(key, value, { file = CONFIG_PATH } = {}) {
+  const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
+  const before = JSON.parse(raw);
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const keyRe = new RegExp(`("${esc}"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`);
+  let next;
+  if (keyRe.test(raw)) {
+    next = raw.replace(keyRe, (_m, head) => head + JSON.stringify(String(value)));
+  } else {
+    const brace = raw.indexOf('{');
+    const empty = Object.keys(before).length === 0;
+    next = `${raw.slice(0, brace + 1)}\n  ${JSON.stringify(key)}: ${JSON.stringify(String(value))}${empty ? '\n' : ','}${raw.slice(brace + 1)}`;
+  }
+  // Verificación: solo cambió esa clave.
+  const after = JSON.parse(next);
+  const others = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => k !== key)));
+  if (after[key] !== String(value) || others(after) !== others(before)) {
+    throw new Error('no se pudo cambiar solo esa clave de config.json');
+  }
+  const bak = `${file}.bak`;
+  if (fs.existsSync(file) && !fs.existsSync(bak)) fs.copyFileSync(file, bak);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, next);
+  fs.renameSync(tmp, file);
+}
+
 // Key del tab API Keys por nombre de servicio. Match tolerante: se comparan
 // los nombres normalizados (minúsculas, sin espacios ni signos), se aceptan
 // los alias de cada servicio ("The Movie Database" → TMDB) y, como último
@@ -94,4 +124,4 @@ function findApiKey(list, name) {
   return (hit && hit.key) || '';
 }
 
-module.exports = { loadConfig, saveConfig, findApiKey, CONFIG_PATH };
+module.exports = { loadConfig, saveConfig, setConfigString, findApiKey, CONFIG_PATH };

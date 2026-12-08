@@ -41,6 +41,9 @@ let client = null;       // MongoClient once connected
 let database = null;     // Db handle once connected
 let connectPromise = null; // in-flight connection, so concurrent callers share it
 let warnedNoUri = false;
+// Sube con cada reconnect(): una conexión que estaba en vuelo con la URI vieja
+// no se queda como la buena cuando termina.
+let generation = 0;
 
 function getUri() {
   const fromEnv = (process.env.FINANCES_MONGO_URI || '').trim();
@@ -51,6 +54,12 @@ function getUri() {
 
 function isEnabled() {
   return getUri().length > 0;
+}
+
+// De dónde sale la URI: la variable de entorno gana sobre config.json, y en ese
+// caso cambiarla desde Settings no tendría efecto.
+function uriSource() {
+  return (process.env.FINANCES_MONGO_URI || '').trim() ? 'env' : 'config';
 }
 
 // `mongodb+srv://` URIs need an SRV/TXT DNS lookup, which Node's c-ares resolver
@@ -84,6 +93,7 @@ async function connect() {
   }
   if (connectPromise) return connectPromise;
   ensureUsableDnsServers();
+  const gen = generation;
   connectPromise = (async () => {
     const c = new MongoClient(getUri(), {
       serverSelectionTimeoutMS: CONNECT_TIMEOUT_MS,
@@ -99,6 +109,7 @@ async function connect() {
       c.close().catch(() => {});
       throw err;
     }
+    if (gen !== generation) { c.close().catch(() => {}); return null; }   // la URI cambió mientras tanto
     client = c;
     database = watchDb(c.db(DB_NAME));
     console.log('[finances/mongo] connected');
@@ -312,10 +323,74 @@ async function close() {
   if (client) { try { await client.close(); } catch {} client = null; database = null; connectPromise = null; }
 }
 
+// ── Cambiar de base desde Settings ──────────────────────────────────────────
+
+// El driver a veces repite el host o la URI en el mensaje: nunca sale con la
+// contraseña.
+function scrub(msg) {
+  return String(msg || '').replace(/(mongodb(?:\+srv)?:\/\/[^:/@\s]+):[^@\s]*@/gi, '$1:***@');
+}
+
+// Motivo en criollo de por qué no conecta una URI.
+function describeError(err) {
+  const msg = scrub((err && err.message) || err);
+  const name = (err && err.name) || '';
+  if (/bad auth|authentication failed|auth.*fail/i.test(msg) || name === 'MongoServerError' && /auth/i.test(msg)) {
+    return 'usuario o contraseña de Mongo rechazados';
+  }
+  if (/ENOTFOUND|EAI_AGAIN|querySrv|querytxt/i.test(msg)) return 'no se pudo resolver el cluster (DNS): revisá el nombre del host';
+  if (/ECONNREFUSED/i.test(msg)) return 'el servidor rechazó la conexión (¿host o puerto equivocado?)';
+  if (name === 'MongoParseError' || /Invalid scheme|Invalid connection string|URI .*malformed|must be/i.test(msg)) {
+    return `la URI no es válida: ${msg}`;
+  }
+  if (/timed out|ETIMEDOUT|Server selection/i.test(msg)) {
+    return 'Mongo no respondió a tiempo (¿sin red, o esta IP no está en Network Access de Atlas?)';
+  }
+  return msg || 'no conecta';
+}
+
+// Prueba una URI sin tocar la conexión en uso. { ok, ms } con la latencia de
+// un ping, o { ok: false, error } con el motivo.
+async function probe(uri, { timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
+  const u = String(uri || '').trim();
+  if (!u) return { ok: false, error: 'la URI está vacía' };
+  if (!/^mongodb(\+srv)?:\/\//.test(u)) return { ok: false, error: 'la URI tiene que empezar con mongodb:// o mongodb+srv://' };
+  ensureUsableDnsServers();
+  let c = null;
+  try {
+    c = new MongoClient(u, { serverSelectionTimeoutMS: timeoutMs, connectTimeoutMS: timeoutMs });
+    await c.connect();
+    const t0 = performance.now();
+    await c.db(DB_NAME).command({ ping: 1 });
+    return { ok: true, ms: Math.max(1, Math.round(performance.now() - t0)) };
+  } catch (e) {
+    return { ok: false, error: describeError(e) };
+  } finally {
+    if (c) c.close().catch(() => {});
+  }
+}
+
+// Cierra la conexión actual y abre una con la URI que haya ahora en
+// config.json. Los módulos piden mongo.connect() en cada operación, así que
+// todos pasan a la base nueva sin reiniciar el widget.
+async function reconnect() {
+  generation++;
+  const old = client;
+  client = null;
+  database = null;
+  connectPromise = null;
+  warnedNoUri = false;
+  quotaState = { blocked: false, at: 0, message: '' };
+  usageCache = { at: 0, value: null };
+  if (old) old.close().catch(() => {});
+  return connect();
+}
+
 module.exports = {
   isEnabled, isConnected, connect,
   upsertSnapshot, upsertSetting, upsertExpense,
   deleteExpense, deleteSnapshotsByAccount, deleteAllSnapshots,
   fetchAll, seedUpIfMissing, close,
+  getUri, uriSource, probe, reconnect, describeError,
   isQuotaError, noteError, getQuotaState, usage,
 };
